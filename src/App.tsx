@@ -293,11 +293,13 @@ export default function App() {
     return () => { unlisten?.(); };
   }, []);
 
+  const isPlayRoute = location.pathname.startsWith("/play/");
+
   return (
     <NavDirectionProvider>
       <BackgroundProvider>
         <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-          {!isFullscreen && <TitleBar />}
+          {!isFullscreen && !isPlayRoute && <TitleBar />}
           <div style={{ display: "flex", flex: 1, minHeight: 0, position: "relative" }}>
             <GlobalBackground />
             <main style={{ flex: 1, position: "relative", zIndex: 1, overflow: "hidden" }}>

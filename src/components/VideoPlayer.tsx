@@ -167,11 +167,21 @@ export default function VideoPlayer({ onFullscreenChange }: { onFullscreenChange
   }, [epId]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────────
+  // Also force-exit OS fullscreen so leaving /play doesn't leave the window
+  // stuck in OS-fullscreen state under the detail page.
+  const isFullscreenRef = useRef(false);
+  useEffect(() => {
+    isFullscreenRef.current = isFullscreen;
+  }, [isFullscreen]);
+
   useEffect(() => {
     return () => {
       if (mpvReady.current) {
         mpv.cleanup();
         mpvReady.current = false;
+      }
+      if (isFullscreenRef.current) {
+        invoke("set_fullscreen", { fullscreen: false }).catch(() => {});
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -216,25 +226,10 @@ export default function VideoPlayer({ onFullscreenChange }: { onFullscreenChange
 
   const controlsHidden = !showCtrls && (isFullscreen || alwaysAutoHide);
 
-  // ── Video margins: fullscreen → zero; normal → ResizeObserver ──
+  // ── Video margins: video area always fills the window in /play ──
   useEffect(() => {
-    if (isFullscreen) {
-      mpv.setVideoMargins(0, 0, 0, 0);
-      return;
-    }
-    const el = document.querySelector("[data-mpv-area]") as HTMLElement | null;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const ww = window.innerWidth;
-      const wh = window.innerHeight;
-      mpv.setVideoMargins(rect.top / wh, (ww - rect.right) / ww, (wh - rect.bottom) / wh, rect.left / ww);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [isFullscreen, epId]);
+    mpv.setVideoMargins(0, 0, 0, 0);
+  }, [epId, mpv.setVideoMargins]);
 
   // ── Navigation ─────────────────────────────────────────────────────────
   const currentIndex = episodes.findIndex((e) => e.id === epId);
@@ -461,22 +456,56 @@ export default function VideoPlayer({ onFullscreenChange }: { onFullscreenChange
     );
   }
 
-  // ── Layout (fullscreen shares the same layout, native window handles sizing) ──
+  // ── Layout: video always fills the window; top bar floats above ──
   return (
     <div
       onMouseMove={resetAutoHide}
       style={{
-        height: "100%", display: "flex", flexDirection: "column", overflow: "hidden",
+        position: "absolute", inset: 0, overflow: "hidden",
         cursor: controlsHidden ? "none" : "default",
       }}
     >
-      {/* ── Top bar: back + episode label + fullscreen ──────────────── */}
+      {/* ── Video area: always fills the entire mochi window ────── */}
+      <div
+        data-mpv-area
+        onMouseDown={handleVideoAreaMouseDown}
+        onClick={handleVideoAreaClick}
+        onDoubleClick={toggleFullscreen}
+        style={{
+          position: "absolute", inset: 0,
+          background: "transparent", overflow: "hidden",
+        }}
+      >
+        <motion.div
+          animate={{ opacity: controlsHidden ? 0 : 1 }}
+          transition={{ duration: 0.25 }}
+          style={{ pointerEvents: controlsHidden ? "none" : "auto" }}
+        >
+          <OscBar
+            key={theme.id}
+            theme={theme}
+            timePos={mpv.timePos} duration={mpv.duration}
+            paused={mpv.paused} speed={mpv.speed} volume={mpv.volume}
+            episodeLabel={episodeLabel} tracks={mpv.tracks}
+            onSeek={mpv.seek} onTogglePlay={mpv.togglePlay}
+            onPrev={handlePrev} onNext={handleNext}
+            onCycleSpeed={mpv.cycleSpeed} onSetVolume={mpv.setVol}
+            onSetSubTrack={mpv.setSubTrack} onSetAudioTrack={mpv.setAudioTrack}
+            episodes={episodes}
+            currentEpisodeId={epId ?? 0}
+            onEpisodeSelect={(id) => saveAndGo(id)}
+          />
+        </motion.div>
+      </div>
+
+      {/* ── Top bar: back + episode label + fullscreen, floats above video ── */}
       <motion.div
         animate={{ opacity: controlsHidden ? 0 : 1 }}
         transition={{ duration: 0.25 }}
         style={{
+          position: "absolute", top: 0, left: 0, right: 0,
           display: "flex", alignItems: "center", justifyContent: "space-between",
-          padding: isFullscreen ? "8px 16px 0" : "8px 12px 0", flexShrink: 0,
+          padding: "8px 16px 0", zIndex: 10,
           pointerEvents: controlsHidden ? "none" : "auto",
         }}
       >
@@ -514,41 +543,6 @@ export default function VideoPlayer({ onFullscreenChange }: { onFullscreenChange
           )}
         </motion.button>
       </motion.div>
-
-      {/* ── Video area ───────────────────────────────────────────────── */}
-      <div
-        data-mpv-area
-        onMouseDown={handleVideoAreaMouseDown}
-        onClick={handleVideoAreaClick}
-        onDoubleClick={toggleFullscreen}
-        style={{
-          flex: 1, minWidth: 0,
-          background: "transparent", position: "relative",
-          borderRadius: isFullscreen ? 0 : 10, overflow: "hidden",
-          margin: isFullscreen ? 0 : "8px 12px 12px 12px",
-        }}
-      >
-        <motion.div
-          animate={{ opacity: controlsHidden ? 0 : 1 }}
-          transition={{ duration: 0.25 }}
-          style={{ pointerEvents: controlsHidden ? "none" : "auto" }}
-        >
-          <OscBar
-            key={theme.id}
-            theme={theme}
-            timePos={mpv.timePos} duration={mpv.duration}
-            paused={mpv.paused} speed={mpv.speed} volume={mpv.volume}
-            episodeLabel={episodeLabel} tracks={mpv.tracks}
-            onSeek={mpv.seek} onTogglePlay={mpv.togglePlay}
-            onPrev={handlePrev} onNext={handleNext}
-            onCycleSpeed={mpv.cycleSpeed} onSetVolume={mpv.setVol}
-            onSetSubTrack={mpv.setSubTrack} onSetAudioTrack={mpv.setAudioTrack}
-            episodes={episodes}
-            currentEpisodeId={epId ?? 0}
-            onEpisodeSelect={(id) => saveAndGo(id)}
-          />
-        </motion.div>
-      </div>
     </div>
   );
 }
