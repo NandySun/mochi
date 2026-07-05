@@ -63,23 +63,30 @@ function EpStripCard({
   cardW,
   cardH,
   onPlay,
+  externalPlayerConfigured,
+  onOpenExternal,
 }: {
   episode: Episode;
   isResume: boolean;
   cardW: number;
   cardH: number;
   onPlay: (id: number) => void;
+  externalPlayerConfigured: boolean;
+  onOpenExternal: (id: number) => void;
 }) {
   const stillSrc = useImageSrc(episode.still_path ?? null);
   const thumbGrad = THUMB_GRADIENTS[(episode.episode_number - 1) % THUMB_GRADIENTS.length];
   const isWatched = !!episode.watched_completed;
   const disabled = episode.status === "downloading" || episode.status === "missing";
+  const [hovered, setHovered] = useState(false);
 
   return (
     <motion.div
       data-resume={isResume ? "true" : undefined}
       whileHover={{ scale: 1.035 }}
       whileTap={{ scale: 0.97 }}
+      onHoverStart={() => setHovered(true)}
+      onHoverEnd={() => setHovered(false)}
       onClick={() => { if (!disabled) onPlay(episode.id); }}
       style={{
         flexShrink: 0,
@@ -138,6 +145,41 @@ function EpStripCard({
             ✓
           </span>
         )}
+        {externalPlayerConfigured && !disabled && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenExternal(episode.id);
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            title="在外部播放器中打开"
+            aria-label="在外部播放器中打开"
+            style={{
+              position: "absolute",
+              top: 5,
+              right: 5,
+              width: 22,
+              height: 22,
+              padding: 0,
+              border: "none",
+              borderRadius: 4,
+              background: "rgba(0,0,0,0.6)",
+              backdropFilter: "blur(6px)",
+              color: "#c47e3a",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: hovered ? 1 : 0,
+              transition: "opacity 0.15s",
+              pointerEvents: hovered ? "auto" : "none",
+            }}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M7 17 L17 7 M9 7 H17 V15" />
+            </svg>
+          </button>
+        )}
       </div>
       <div
         style={{
@@ -182,6 +224,23 @@ export default function SeriesDetail() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showKebabMenu, setShowKebabMenu] = useState(false);
   const kebabRef = useRef<HTMLDivElement>(null);
+
+  // External player status: when None, the per-episode open icon stays hidden.
+  const [externalPlayerConfigured, setExternalPlayerConfigured] = useState(false);
+
+  useEffect(() => {
+    invoke<string | null>("get_external_player_path")
+      .then((p) => setExternalPlayerConfigured(!!p && p.length > 0))
+      .catch(() => setExternalPlayerConfigured(false));
+  }, []);
+
+  const handleOpenExternal = async (episodeId: number) => {
+    try {
+      await invoke("open_in_external_player", { episodeId });
+    } catch (err) {
+      alert(`打开外部播放器失败：${String(err)}`);
+    }
+  };
 
   // Popover / Modal state
   const [episodeModalOpen, setEpisodeModalOpen] = useState(false);
@@ -1046,6 +1105,8 @@ export default function SeriesDetail() {
                       cardW={r.cardW}
                       cardH={r.cardH}
                       onPlay={(epId) => navigate(`/play/${epId}`)}
+                      externalPlayerConfigured={externalPlayerConfigured}
+                      onOpenExternal={handleOpenExternal}
                     />
                   ))}
               </div>

@@ -25,3 +25,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 quick-xml = "0.37"
 tokio = { version = "1", features = ["macros"] }
 winreg = "0.52"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.48", features = ["Win32_UI_WindowsAndMessaging"] }

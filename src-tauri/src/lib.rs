@@ -22,12 +22,15 @@ use tauri_plugin_window_state::StateFlags;
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub(crate) struct Config {
     close_behavior: String,
+    #[serde(default)]
+    external_player_path: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
             close_behavior: "tray".to_string(),
+            external_player_path: None,
         }
     }
 }
@@ -54,6 +57,7 @@ pub fn run() {
     let app_state = AppState {
         db: Mutex::new(conn),
         close_behavior: Mutex::new(config.close_behavior),
+        external_player_path: Mutex::new(config.external_player_path),
     };
 
     tauri::Builder::default()
@@ -181,6 +185,9 @@ pub fn run() {
             commands::get_app_version,
             commands::get_close_behavior,
             commands::set_close_behavior,
+            commands::get_external_player_path,
+            commands::set_external_player_path,
+            commands::open_in_external_player,
             commands::set_fullscreen,
             commands::get_fullscreen,
             commands::window_minimize,
@@ -253,12 +260,12 @@ fn generate_tray_icon() -> Image<'static> {
 
 /// Path to config.json.
 /// Delegates to paths::data_root() for portable/installed mode resolution.
-fn config_path() -> Result<PathBuf, String> {
+pub(crate) fn config_path() -> Result<PathBuf, String> {
     Ok(paths::data_root()?.join("config.json"))
 }
 
 /// Read config.json, returning Default on any failure.
-fn read_config(path: &PathBuf) -> Result<Config, String> {
+pub(crate) fn read_config(path: &PathBuf) -> Result<Config, String> {
     if !path.exists() {
         return Ok(Config::default());
     }

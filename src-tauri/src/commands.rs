@@ -21,6 +21,7 @@ pub struct RescanResult {
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub close_behavior: Mutex<String>,
+    pub external_player_path: Mutex<Option<String>>,
 }
 
 /// Cancellation flag for batch metadata fetch.
@@ -879,6 +880,8 @@ pub fn get_close_behavior(state: State<AppState>) -> Result<String, String> {
 }
 
 /// Set the close behavior and persist to config.json.
+/// Read-modify-write so other Config fields (e.g. external_player_path)
+/// are preserved across updates.
 #[tauri::command]
 pub fn set_close_behavior(state: State<AppState>, behavior: String) -> Result<(), String> {
     // Validate
@@ -891,9 +894,9 @@ pub fn set_close_behavior(state: State<AppState>, behavior: String) -> Result<()
         *b = behavior.clone();
     }
     // Persist to disk
-    let config = crate::Config {
-        close_behavior: behavior,
-    };
+    let path = crate::config_path().map_err(|e| e.to_string())?;
+    let mut config = crate::read_config(&path).unwrap_or_default();
+    config.close_behavior = behavior;
     crate::write_config(&config)
 }
 
@@ -1321,4 +1324,74 @@ pub fn get_batch_status() -> Result<Option<(usize, usize)>, String> {
         .and_then(|p| p.lock().ok())
         .and_then(|p| *p);
     Ok(progress)
+}
+
+// ── External player (v0.4) ──────────────────────────────────────────
+//
+// Lets users open an episode in their preferred external player (mpv,
+// PotPlayer, IINA, ...). mochi does not pass the watched progress —
+// the user's player has its own resume state, and we don't want to
+// clobber it. See the design draft for the product rationale.
+
+/// Get the configured external player path, or None if not set.
+#[tauri::command]
+pub fn get_external_player_path(state: State<AppState>) -> Result<Option<String>, String> {
+    state.external_player_path
+        .lock()
+        .map(|p| p.clone())
+        .map_err(|e| e.to_string())
+}
+
+/// Set the external player path and persist to config.json.
+/// Read-modify-write so other Config fields (close_behavior) are preserved.
+/// Pass None to clear the configuration.
+#[tauri::command]
+pub fn set_external_player_path(state: State<AppState>, path: Option<String>) -> Result<(), String> {
+    // Update runtime state
+    {
+        let mut p = state.external_player_path.lock().map_err(|e| e.to_string())?;
+        *p = path.clone();
+    }
+    // Persist to disk
+    let config_path = crate::config_path().map_err(|e| e.to_string())?;
+    let mut config = crate::read_config(&config_path).unwrap_or_default();
+    config.external_player_path = path;
+    crate::write_config(&config)
+}
+
+/// Spawn the configured external player with the given episode's file path.
+/// On Windows, calls AllowSetForegroundWindow first so the new player window
+/// can take focus (Windows' foreground lock would otherwise keep mochi in
+/// front and the player would flash behind it). mochi itself stays alive —
+/// the user can Alt+Tab back to mochi to browse the library.
+#[tauri::command]
+pub fn open_in_external_player(
+    state: State<AppState>,
+    episode_id: i64,
+) -> Result<(), String> {
+    let player_path = state
+        .external_player_path
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or_else(|| "未配置外部播放器".to_string())?;
+
+    let file_path = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        db::get_episode_path(&conn, episode_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "剧集文件路径未找到".to_string())?
+    };
+
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(0xFFFFFFFF);
+    }
+
+    std::process::Command::new(&player_path)
+        .arg(&file_path)
+        .spawn()
+        .map_err(|e| format!("启动外部播放器失败：{e}"))?;
+
+    Ok(())
 }
